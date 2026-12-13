@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WSe2 heat lab</title>
+<meta name="claude:search" content="Interactive 3D lab for heat transport in a tungsten diselenide (WSe2) crystal, with a continuum anisotropic conduction solver and a Monte Carlo phonon simulator. Users pick a crystal surface plane, watch the temperature field on the atoms, isosurfaces and slices, and explore point counts and heat flow on K3 quartic surfaces over finite fields.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%23e8552f%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>WSe<sub>2</sub> heat lab</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="crystal" aria-selected="true">Crystal &amp; heat</button>
+    <button role="tab" data-tab="ff" aria-selected="false">Surfaces over F<sub>p</sub></button>
+    <button role="tab" data-tab="notes" aria-selected="false">How it works</button>
+  </nav>
+</header>
+
+<main>
+<section id="tab-crystal" class="tab on">
+  <aside class="panel">
+    <fieldset>
+      <legend>Transport surface</legend>
+      <label>Plane (h k l)
+        <select id="plane">
+          <option value="0,0,1">(001) basal: heat along c</option>
+          <option value="1,0,0">(100) prism: heat in-plane</option>
+          <option value="1,1,0">(110) prism</option>
+          <option value="1,0,3">(103)</option>
+          <option value="1,0,2">(102)</option>
+          <option value="1,0,1">(101)</option>
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <div class="row hkl" id="hklRow" hidden>
+        <label>h<input id="h" type="number" value="1" step="1"></label>
+        <label>k<input id="k" type="number" value="0" step="1"></label>
+        <label>l<input id="l" type="number" value="4" step="1"></label>
+      </div>
+      <p class="hint" id="planeInfo"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Model</legend>
+      <div class="seg" id="model">
+        <button data-v="fourier" aria-pressed="true">Continuum (Fourier)</button>
+        <button data-v="mc" aria-pressed="false">Phonon Monte Carlo</button>
+      </div>
+      <label>Heating
+        <select id="bc">
+          <option value="slab">Hot face → cold face</option>
+          <option value="spot">Hot spot on top surface</option>
+        </select>
+      </label>
+      <label>Side walls
+        <select id="lateral">
+          <option value="adiabatic">Insulated (rod)</option>
+          <option value="periodic">Periodic (infinite film)</option>
+        </select>
+      </label>
+      <label class="mc-only">Phonon data
+        <select id="phData">
+          <option value="full">Full dispersion: MACE + phono3py lifetimes</option>
+          <option value="gray">Gray model fitted to k∥, k⊥</option>
+        </select>
+      </label>
+      <p class="hint mc-only" id="phInfo"></p>
+      <label class="mc-only">Wall specularity p <output id="specOut">0</output>
+        <input id="spec" type="range" min="0" max="1" step="0.05" value="0">
+      </label>
+      <label>Sample size L <output id="sizeOut"></output>
+        <input id="size" type="range" min="0.5" max="4" step="0.05" value="0.7">
+      </label>
+      <p class="hint" id="knInfo"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Material</legend>
+      <div class="row">
+        <label>k in-plane<input id="kr" type="number" value="40" step="0.5" min="0.01"></label>
+        <label>k cross-plane<input id="kz" type="number" value="2.45" step="0.05" min="0.01"></label>
+      </div>
+      <label>Conductivity vs temperature
+        <select id="kmodel">
+          <option value="power">Power law k(T) = k₀·(300 K / T)ⁿ</option>
+          <option value="const">Constant k (baseline)</option>
+        </select>
+      </label>
+      <div class="row kt-only">
+        <label>n in-plane<input id="nr" type="number" value="1" step="0.1" min="0" max="3"></label>
+        <label>n cross-plane<input id="nz" type="number" value="1" step="0.1" min="0" max="3"></label>
+      </div>
+      <div class="row">
+        <label>T hot (K)<input id="Th" type="number" value="600" step="10" min="100" max="1000"></label>
+        <label>T cold (K)<input id="Tc" type="number" value="300" step="10" min="100" max="1000"></label>
+      </div>
+      <label>Biaxial in-plane strain ε <output id="epsOut">0.0%</output>
+        <input id="eps" type="range" min="-5" max="5" step="0.5" value="0">
+      </label>
+      <div class="row">
+        <label>C (MJ/m³K)<input id="Cv" type="number" value="2.14" step="0.01" min="0.01"></label>
+        <label class="mc-only gray-only">v in-plane (km/s)<input id="va" type="number" value="3.2" step="0.1" min="0.1"></label>
+      </div>
+      <p class="hint">k₀ in W/(m·K) at 300 K: bulk 2H-WSe<sub>2</sub> from TDTR (Qian et al. 2018). n = 1 is the textbook Umklapp exponent; the MACE + phono3py calculation gives n ≈ 1.06 in-plane and 1.01 cross-plane over 100–1000 K. Temperatures are limited to 100–1000 K. Strain changes the lattice only (a, c), not k.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Solver</legend>
+      <label>Grid <select id="grid"><option>16</option><option>20</option><option selected>24</option><option>32</option></select></label>
+      <label class="fo-only chk"><input id="accel" type="checkbox" checked> Super time-stepping (fast to steady state)</label>
+      <label>Speed <output id="speedOut">4</output><input id="speed" type="range" min="1" max="20" value="4"></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Display</legend>
+      <label class="chk"><input id="showAtoms" type="checkbox" checked> Atoms</label>
+      <label class="chk"><input id="byTemp" type="checkbox" checked> Colour atoms by temperature</label>
+      <label class="chk"><input id="showBonds" type="checkbox" checked> W–Se bonds</label>
+      <label class="chk"><input id="showIso" type="checkbox"> Isosurfaces (25/50/75%)</label>
+      <label class="chk"><input id="showSlice" type="checkbox" checked> Slice plane</label>
+      <label class="chk mc-only"><input id="showPh" type="checkbox" checked> Phonon bundles</label>
+      <label>Atom window <output id="winOut"></output><input id="win" type="range" min="16" max="48" step="2" value="30"></label>
+      <div class="row">
+        <label>Slice<select id="sliceAxis"><option value="1">xz (side)</option><option value="0">yz (side)</option><option value="2">xy (top)</option></select></label>
+        <label>at<input id="slicePos" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Export</legend>
+      <div class="btns">
+        <button id="exXYZ">Atoms + T (.xyz)</button>
+        <button id="exCIF">Unit cell (.cif)</button>
+        <button id="exVTK">T field (.vtk)</button>
+      </div>
+      <p class="hint">.xyz and .cif open in VESTA; .vtk opens in ParaView.</p>
+    </fieldset>
+  </aside>
+
+  <div class="stage">
+    <div class="view" id="view3d">
+      <div class="toolbar">
+        <button id="play" aria-pressed="true">Pause</button>
+        <button id="reset">Reset</button>
+        <span id="clock"></span>
+      </div>
+      <div class="legend3d"><span class="hot">hot face</span><span class="cold">cold face</span><span class="caxis">c-axis</span></div>
+    </div>
+  </div>
+
+  <aside class="side">
+    <canvas id="dispPlot" class="plot full-only"></canvas>
+    <canvas id="mfpPlot" class="plot full-only"></canvas>
+    <canvas id="slice2d" class="plot sq"></canvas>
+    <canvas id="profile" class="plot"></canvas>
+    <dl id="stats" class="stats"></dl>
+  </aside>
+</section>
+
+<section id="tab-ff" class="tab">
+  <aside class="panel">
+    <fieldset>
+      <legend>Surface</legend>
+      <label>Family
+        <select id="ffFam">
+          <option value="bridge">WSe₂-parameterised family (bridge)</option>
+          <option value="x^4+y^4+z^4+w^4">Fermat quartic (K3)</option>
+          <option value="x^4+y^4+z^4+w^4-4txyzw">Dwork pencil (K3 for t⁴ ≠ 1)</option>
+          <option value="x^3w+y^4+z^4+w^4+xyzw">Quartic with xyzw term</option>
+          <option value="x^2+y^2+z^2+w^2">Quadric surface (rational, for contrast)</option>
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <label>f(x, y, z, w) =<input id="ffPoly" type="text" value="x^4+y^4+r z^4+k w^4-4s xyzw" spellcheck="false"></label>
+      <label>Parameter t<input id="ffT" type="number" value="2" step="1"></label>
+      <p class="hint" id="ffInfo"></p>
+    </fieldset>
+    <fieldset>
+      <legend>Bridge from WSe<sub>2</sub></legend>
+      <label>Descriptor temperature <output id="bTOut">300 K</output><input id="bT" type="range" min="100" max="1000" step="10" value="300"></label>
+      <label>Decimal places in r, k, s<select id="bDig"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <div id="bridgeBox" class="bridge"></div>
+      <p class="hint">Strain and the k(T) model come from the Crystal &amp; heat tab. This mapping is a chosen encoding for study, not a physical law.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Fingerprint sweep</legend>
+      <label>Vary<select id="sweep"><option value="eps">Strain ε from −5% to +5%</option><option value="T">Temperature from 100 to 1000 K</option></select></label>
+      <label>Primes up to<select id="sweepP"><option>23</option><option selected>31</option><option>43</option></select></label>
+    </fieldset>
+    <fieldset>
+      <legend>Field F<sub>p</sub></legend>
+      <label>Prime p <output id="pOut">13</output><input id="ffP" type="range" min="0" max="13" step="1" value="5"></label>
+      <label>Count up to p ≤<input id="ffMax" type="number" value="61" min="5" max="151"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Heat on the point set</legend>
+      <label>Start heat at
+        <select id="ffSeed">
+          <option value="one">One point (heat kernel)</option>
+          <option value="slab">Plane x = 0 held hot</option>
+          <option value="random">Random field</option>
+        </select>
+      </label>
+      <label>Speed <output id="ffSpeedOut">3</output><input id="ffSpeed" type="range" min="1" max="20" value="3"></label>
+      <div class="btns"><button id="ffPlay" aria-pressed="true">Pause</button><button id="ffReset">Restart heat</button><button id="ffCSV">Counts (.csv)</button></div>
+      <p class="hint">Edges join points on a common coordinate line of F<sub>p</sub>³. Heat obeys du/dt = −Lu with L the graph Laplacian.</p>
+    </fieldset>
+  </aside>
+  <div class="stage"><div class="view" id="viewFF"><div class="toolbar"><span id="ffClock"></span></div></div></div>
+  <aside class="side">
+    <canvas id="apPlot" class="plot"></canvas>
+    <canvas id="fpPlot" class="plot tall"></canvas>
+    <canvas id="mixPlot" class="plot"></canvas>
+    <canvas id="ffSlice" class="plot sq"></canvas>
+    <dl id="ffStats" class="stats"></dl>
+  </aside>
+</section>
+
+<section id="tab-notes" class="tab notes">
+  <article>
+    <h2>What the lab computes</h2>
+    <p>Heat in 2H-WSe<sub>2</sub> moves easily inside the W–Se layers and poorly across them: measured conductivities are about 40 W/(m·K) in-plane and 2.45 W/(m·K) along the c-axis, a ratio near 16. Choosing a transport surface (h k l) fixes the angle θ between the heat-flow direction and the c-axis, and that angle sets how fast heat gets through.</p>
+
+    <h3>1. Crystal structure</h3>
+    <p>Space group P6<sub>3</sub>/mmc, a = 3.282 Å, c = 12.96 Å, W on 2c (1/3, 2/3, 1/4), Se on 4f (1/3, 2/3, z) with z ≈ 0.621. The normal of plane (h k l) is h·a* + k·b* + l·c* in reciprocal space. A rotation R takes that normal to the lab z-axis, and the supercell window shows every atom of the rotated lattice that falls inside the box. Bonds are W–Se pairs closer than 2.75 Å.</p>
+
+    <h3>2. Continuum conduction (Fourier)</h3>
+    <p>C ∂T/∂t = ∇·(K∇T) with K = R·diag(k<sub>∥</sub>, k<sub>∥</sub>, k<sub>⊥</sub>)·Rᵀ. Because the crystal is hexagonal, a second-rank tensor is transversely isotropic: (100) and (110) give exactly the same heat flow, and only θ matters. The solver uses cell-centred finite volumes. The normal part of each face flux is a two-point difference, and the off-diagonal (tilt) terms use averaged tangential gradients. Insulated walls set the total normal flux to zero, which is the correct oblique condition for a tilted tensor.</p>
+    <p>Two exact limits are shown next to the measured k<sub>eff</sub> = Q·L / (A·ΔT): a laterally infinite film gives k = n·K·n = k<sub>∥</sub>sin²θ + k<sub>⊥</sub>cos²θ, and a long insulated rod gives k = 1/(K⁻¹)<sub>zz</sub>. A finite insulated cube falls between them, because heat is deflected sideways along the layers and piles up against the walls.</p>
+    <p>Time stepping is forward Euler with Δt below the stability limit 0.4·C / (Σ K<sub>ii</sub>/h<sub>i</sub>² + 2Σ|K<sub>ij</sub>|/(h<sub>i</sub>h<sub>j</sub>)). Super time-stepping (RKL1, 24 stages) takes steps about 270 times larger at 24 times the cost, so the field reaches steady state much sooner. The transient is then only first-order accurate in time; untick it to watch true transients.</p>
+
+    <h3>3. Phonon Monte Carlo</h3>
+    <p><b>Full dispersion (default).</b> The phonons come from a machine-learned interatomic potential, MACE-OMat-0 with a D3 dispersion correction for the van der Waals gaps. They are computed at the potential's own stress-free cell, a = 3.285 Å and c = 13.61 Å; c is 5% longer than measured. Harmonic force constants come from phonopy on a 6×6×2 supercell. Anharmonic third-order force constants come from phono3py on a 3×3×2 supercell (1,427 displaced supercells). Lifetimes include natural-isotope scattering, on an 18×18×6 q-mesh in the relaxation-time approximation. There are no imaginary modes, and the intralayer Raman modes are close to experiment: E<sub>2g</sub>¹ 241 vs 248 cm⁻¹, A<sub>1g</sub> 244 vs 251 cm⁻¹. The interlayer shear mode is too soft, 15 cm⁻¹ against about 24 cm⁻¹ measured.</p>
+    <p>The computed κ at 300 K is 64.8 W/(m·K) in-plane and 2.84 W/(m·K) cross-plane. Measured values are 40 and 2.45 (Qian et al. 2018); a DFT calculation by Lindroth &amp; Erhart (2016) gave 42 and 3.0. The cross-plane value agrees well. The in-plane value is about 60% high, which is typical of potentials that underestimate anharmonicity, and the 3×3 in-plane supercell for third-order forces also contributes. Both components fall close to 1/T from 100 to 1000 K.</p>
+    <p>One choice mattered. At the experimental lattice this potential is under 4 GPa of compression along c, which stiffens the interlayer phonons and gave κ⊥ ≈ 23 W/(m·K), nine times the measured value. The stress-free cell is the consistent choice for anharmonic lifetimes. Two other MACE models (MPA-0 and MP-0b3) gave unstable acoustic branches at M and were rejected.</p>
+    
+<p>The Monte Carlo samples real phonon states: every (q, branch) on the irreducible mesh, rotated through the 24 point-group operations into its full star. Each state carries its own group velocity and lifetime. Bundles leave the hot wall with probability ∝ C<sub>λ</sub>(v<sub>λ</sub>·n)⁺ and relax with probability 1 − e<sup>−Δt/τ<sub>λ</sub></sup> each step. After a relaxation event the bundle is redrawn ∝ C<sub>λ</sub>/τ<sub>λ</sub>, which conserves energy in the relaxation-time approximation. A specular wall maps a state onto its symmetry-equivalent mirror image. The bulk limit is the mode sum κ = Σ C<sub>λ</sub> v<sub>λ</sub>v<sub>λ</sub>ᵀ τ<sub>λ</sub> / V, which is also shown next to phono3py's own value and the measurements. The cumulative-κ plot shows which mean free paths carry the heat. The fraction of each curve to the right of the dashed line at L is what boundaries suppress.</p>
+    <p><b>Gray model.</b> This is the earlier single-τ model, fitted to your k<sub>∥</sub> and k<sub>⊥</sub>, and kept for comparison. In both models the linearisation is about the mean temperature, so lifetimes and heat capacities are taken at (T<sub>h</sub> + T<sub>c</sub>)/2.</p>
+    <p>Checks: when L is far below the mean free paths, k<sub>eff</sub> tends to the ballistic value, and when L is far above them it tends to the bulk mode-sum K<sub>zz</sub>.</p>
+
+<h3>4. Three layers and the bridge between them</h3>
+    <p>The lab keeps three layers apart, each valid on its own terms. Layer 1 is the physical model: the crystal, Fourier conduction with K(T) and phonon Monte Carlo. Layer 2 is a geometric model, a family of quartic K3 surfaces X<sub>θ</sub>. Layer 3 is arithmetic: X<sub>θ</sub> reduced modulo primes p. Only the interfaces are chosen by us, and they are written out here. Nothing in the lab claims that Frobenius traces measure heat transport. The question it lets you explore is whether arithmetic invariants of a well-defined family act as fingerprints of structural changes in the WSe<sub>2</sub> model.</p>
+    <p><b>Bridge (an encoding, not a law).</b> θ = (r, k, s) = (c/a, k<sub>∥</sub>(T)/k<sub>⊥</sub>(T), 1 + ε) defines X<sub>θ</sub>: x⁴ + y⁴ + r·z⁴ + k·w⁴ − 4s·xyzw = 0. Here x and y share a coefficient, mirroring the in-plane isotropy of the hexagonal layer. z carries the stacking ratio, w the thermal anisotropy, and the Dwork term the strain. Biaxial in-plane strain ε changes a to a(1+ε) and c to c(1 − 0.5ε); the out-of-plane response is an assumption. Each parameter is rounded to a decimal rational, so the denominators are powers of 10. That loses p = 2 and 5 for every member of the family alike, so differences between members come from θ and not from rounding.</p>
+    <p><b>Exact degeneration condition.</b> Rescaling z and w turns X<sub>θ</sub> into a member of the Dwork pencil with ψ⁴ = s⁴/(rk). Solving ∇F = 0 shows that X<sub>θ</sub> is singular over ℂ exactly when Δ = s⁴ − rk = 0. For odd p not dividing rk, it has bad reduction at p exactly when p divides the numerator of Δ, or when a coefficient vanishes mod p. The lab prints the primes Δ predicts next to the primes where it actually finds singular F<sub>p</sub>-points. When the singular points need fourth roots that F<sub>p</sub> lacks, the search misses them, and Δ is the reliable test. At the WSe<sub>2</sub> values Δ is far from 0, so the family is smooth over ℂ for every physical strain. It degenerates only near ε ≈ 180%. That is an honest outcome of this encoding, and it is why the fingerprint uses arithmetic data, not geometric degeneration.</p>
+    <p><b>Point counts and Frobenius traces.</b> N<sub>p</sub> = #X(F<sub>p</sub>) is counted exactly by enumerating the charts w = 1, (w = 0, z = 1), (w = 0, z = 0, y = 1) and the point (1:0:0:0). For a smooth quartic K3 surface, b₂ = 22 and a<sub>p</sub> = N<sub>p</sub> − (p² + 1) is the trace of Frobenius on H², so Deligne's theorem gives |a<sub>p</sub>| ≤ 22p. Check: for the Fermat quartic with p ≡ 3 (mod 4), x ↦ x⁴ and x ↦ x² take the same values, so N<sub>p</sub> = (p + 1)² and a<sub>p</sub> = 2p. The fingerprint matrix shows a<sub>p</sub>/p for each family member (row) and prime (column), as strain or temperature varies, next to the physical descriptor that changed.</p>
+    <p><b>Heat on F<sub>p</sub>-points.</b> F<sub>p</sub> has no order or distance, so a field element is never read as a temperature. Real-valued heat lives on a graph G<sub>p</sub> built from X(F<sub>p</sub>): vertices are affine points, and edges join points on a common coordinate line. Heat evolves by dT/dt = −L<sub>p</sub>T, and the distance to equilibrium decays like e<sup>−λ₂t</sup>. This is a mathematical diffusion, shown next to the physical one, not a model of WSe<sub>2</sub>.</p>
+
+    <h3>5. Temperature-dependent conductivity</h3>
+    <p>k<sub>∥</sub>(T) = k<sub>∥0</sub>(300 K/T)<sup>n∥</sup> and k<sub>⊥</sub>(T) = k<sub>⊥0</sub>(300 K/T)<sup>n⊥</sup> for 100 to 1000 K, with a constant-k baseline. K(T) sits inside the divergence. The solver evaluates it on each face from the two neighbouring cells, so the scheme stays conservative. The check is the Kirchhoff transform: in 1D, Φ(T) = ∫k dT is linear in z. That gives the exact film profile (the dashed line) and k<sub>eff</sub> = (1/ΔT)∫k<sub>zz</sub>dT, which the solver reproduces to 0.1%. The default n = 1 is the textbook Umklapp exponent and a placeholder until fitted. Measured WSe<sub>2</sub> is not this simple: Qian et al. report k<sub>∥</sub> rising up to 300 K and k<sub>⊥</sub> peaking near 150 K. With n<sub>∥</sub> = n<sub>⊥</sub> the anisotropy k is constant in T, so a temperature sweep of the fingerprint only changes when the exponents differ. Phonon Monte Carlo uses k at the mean temperature. Heat capacity is held constant.</p>
+
+<h3>Known limits of this version</h3>
+    <ul>
+      <li>The gray model uses one τ for all phonons. Real WSe<sub>2</sub> has a broad mean-free-path spectrum, and its cross-plane phonons can travel far, so size effects are only qualitative.</li>
+      <li>Up to L = 6 nm the atoms are drawn at true scale, filling the whole sample. For larger samples the atom window is a zoom, the field is rescaled onto it, and the label says so. At the default 5 nm, Kn &gt; 0.1, so Fourier’s law is outside its range of validity. Phonon Monte Carlo is the appropriate model there, and the continuum run is kept as the reference it departs from.</li>
+      <li>The gray Monte Carlo is calibrated only by k<sub>∥</sub>, k<sub>⊥</sub> and one velocity. A faithful one needs phonon dispersions, group velocities and lifetimes from first principles or a validated potential.</li>
+
+      <li>With strong tilt, the central-difference cross terms are not monotone and can overshoot by a fraction of a kelvin near corners. The stats panel reports the min and max.</li>
+      <li>Monte Carlo fields are noisy. The slice and isosurfaces use a running average, and k<sub>eff</sub> uses the full average since the last reset.</li>
+    </ul>
+  </article>
+</section>
+</main>
+
+<div id="err" hidden></div>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
